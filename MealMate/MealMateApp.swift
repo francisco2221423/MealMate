@@ -7,6 +7,10 @@ struct MealMateApp: App {
         WindowGroup {
             MainTabView()
         }
-        .modelContainer(for: [FoodEntry.self, UserProfile.self])
+        .modelContainer(for: [
+            FoodEntry.self,
+            UserProfile.self,
+            CachedFoodItem.self
+        ])
     }
 }
