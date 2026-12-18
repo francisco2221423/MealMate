@@ -7,10 +7,16 @@ struct FoodSearchView: View {
     
     var preselectedMeal: MealType = .lunch
     
+    private let repository = FoodSearchRepository()
+    
     @State private var searchText = ""
+    @State private var searchResults: [FoodItemDetail] = []
+    @State private var isLoading = false
+    @State private var noticeMessage: String?
+    @State private var searchTask: Task<Void, Never>?
     @State private var showCustomEntrySheet = false
     
-    // Dados de exemplo para testar a UI antes da ligação às APIs REST
+    // Sugestões locais apresentadas enquanto a barra de pesquisa está vazia
     private let sampleItems: [FoodItemDetail] = [
         FoodItemDetail(
             name: "Omelete com Legumes",
@@ -50,46 +56,66 @@ struct FoodSearchView: View {
         )
     ]
     
-    private var filteredItems: [FoodItemDetail] {
-        if searchText.isEmpty { return sampleItems }
-        return sampleItems.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+    private var displayedItems: [FoodItemDetail] {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count < 2 ? sampleItems : searchResults
     }
     
     var body: some View {
         NavigationStack {
             ZStack(alignment: .bottomTrailing) {
-                List(filteredItems) { item in
-                    NavigationLink(destination: FoodDetailView(item: item, defaultMeal: preselectedMeal)) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(item.name)
-                                    .font(.headline)
-                                Spacer()
-                                if let kcal = item.caloriesPer100gOrServing {
-                                    Text("\(Int(kcal)) kcal")
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(.blue)
-                                } else {
-                                    Text("Informação incompleta")
-                                        .font(.caption)
-                                        .foregroundStyle(.orange)
+                List {
+                    if isLoading {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("A pesquisar alimentos e receitas...")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    
+                    if let noticeMessage {
+                        Text(noticeMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    
+                    ForEach(displayedItems) { item in
+                        NavigationLink(destination: FoodDetailView(item: item, defaultMeal: preselectedMeal)) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(item.name)
+                                        .font(.headline)
+                                    Spacer()
+                                    if let kcal = item.caloriesPer100gOrServing {
+                                        Text("\(Int(kcal)) kcal")
+                                            .font(.subheadline.bold())
+                                            .foregroundStyle(.blue)
+                                    } else {
+                                        Text("Informação incompleta")
+                                            .font(.caption)
+                                            .foregroundStyle(.orange)
+                                    }
+                                }
+                                
+                                Text(item.sourceLabel)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                
+                                if let p = item.protein, let g = item.fat {
+                                    Text("Proteína: \(String(format: "%.1f", p))g • Gordura: \(String(format: "%.1f", g))g")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
-                            
-                            Text(item.sourceLabel)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            
-                            if let p = item.protein, let g = item.fat {
-                                Text("Proteína: \(String(format: "%.1f", p))g • Gordura: \(String(format: "%.1f", g))g")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
+                            .padding(.vertical, 4)
                         }
-                        .padding(.vertical, 4)
                     }
                 }
                 .searchable(text: $searchText, prompt: "Pesquisar alimento ou receita...")
+                .onChange(of: searchText) { _, newValue in
+                    scheduleSearch(query: newValue)
+                }
                 
                 // Botão flutuante '+' previsto no mockup
                 Button {
@@ -109,6 +135,31 @@ struct FoodSearchView: View {
             .sheet(isPresented: $showCustomEntrySheet) {
                 QuickAddFoodSheet(defaultMeal: preselectedMeal)
             }
+        }
+    }
+    
+    private func scheduleSearch(query: String) {
+        searchTask?.cancel()
+        
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else {
+            searchResults = []
+            noticeMessage = nil
+            isLoading = false
+            return
+        }
+        
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            
+            isLoading = true
+            let outcome = await repository.search(query: trimmed, in: modelContext)
+            guard !Task.isCancelled else { return }
+            
+            searchResults = outcome.items
+            noticeMessage = outcome.notice
+            isLoading = false
         }
     }
 }
@@ -157,12 +208,13 @@ struct QuickAddFoodSheet: View {
                     Button("Guardar") {
                         let entry = FoodEntry(
                             name: name,
-                            calories: Double(calories) ?? 0,
-                            protein: Double(protein),
-                            fat: Double(fat),
+                            calories: Double(calories.replacingOccurrences(of: ",", with: ".")) ?? 0,
+                            protein: Double(protein.replacingOccurrences(of: ",", with: ".")),
+                            fat: Double(fat.replacingOccurrences(of: ",", with: ".")),
                             mealType: selectedMeal
                         )
                         modelContext.insert(entry)
+                        try? modelContext.save()
                         dismiss()
                     }
                     .disabled(name.isEmpty || calories.isEmpty)

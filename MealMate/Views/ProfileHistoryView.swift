@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct ProfileHistoryView: View {
+    @Environment(\.modelContext) private var modelContext
     @Query private var profiles: [UserProfile]
     @Query(sort: \FoodEntry.date, order: .reverse) private var entries: [FoodEntry]
     
@@ -12,8 +13,8 @@ struct ProfileHistoryView: View {
         var id: Self { self }
     }
     
-    private var profile: UserProfile {
-        profiles.first ?? UserProfile()
+    private var profile: UserProfile? {
+        profiles.first
     }
     
     // Agrupar histórico por dia
@@ -34,10 +35,10 @@ struct ProfileHistoryView: View {
                             .font(.system(size: 72))
                             .foregroundStyle(.blue)
                         
-                        Text(profile.name)
+                        Text(profile?.name ?? "Utilizador")
                             .font(.title3.bold())
                         
-                        Text("Objetivo: \(Int(profile.dailyCalorieGoal)) kcal/dia")
+                        Text("Objetivo: \(Int(profile?.dailyCalorieGoal ?? 2000)) kcal/dia")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -45,12 +46,15 @@ struct ProfileHistoryView: View {
                     // 3 Botões Circulares (Alergias, Preferências, Definições)
                     HStack(spacing: 28) {
                         ProfileCircleButton(title: "Alergias", icon: "exclamationmark.triangle.fill", color: .orange) {
+                            ensureProfileExists()
                             activeSheet = .allergies
                         }
                         ProfileCircleButton(title: "Preferências", icon: "heart.fill", color: .pink) {
+                            ensureProfileExists()
                             activeSheet = .preferences
                         }
                         ProfileCircleButton(title: "Definições", icon: "gearshape.fill", color: .blue) {
+                            ensureProfileExists()
                             activeSheet = .settings
                         }
                     }
@@ -101,10 +105,22 @@ struct ProfileHistoryView: View {
                 .padding()
             }
             .navigationTitle("Perfil e Histórico")
+            .onAppear {
+                ensureProfileExists()
+            }
             .sheet(item: $activeSheet) { sheet in
-                ProfileEditSheet(profile: profile, type: sheet)
+                if let profile = profiles.first {
+                    ProfileEditSheet(profile: profile, type: sheet)
+                }
             }
         }
+    }
+    
+    private func ensureProfileExists() {
+        guard profiles.isEmpty else { return }
+        let defaultProfile = UserProfile()
+        modelContext.insert(defaultProfile)
+        try? modelContext.save()
     }
 }
 
@@ -134,6 +150,7 @@ struct ProfileCircleButton: View {
 }
 
 struct ProfileEditSheet: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Bindable var profile: UserProfile
     let type: ProfileHistoryView.ProfileSheetType
@@ -178,17 +195,19 @@ struct ProfileEditSheet: View {
                         HStack {
                             TextField("Ex: Glúten, Lactose, Amendoim", text: $newTag)
                             Button("Adicionar") {
-                                guard !newTag.isEmpty else { return }
-                                profile.allergies.append(newTag)
-                                newTag = ""
+                                addTag(to: &profile.allergies)
                             }
+                            .disabled(newTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
                     Section("Registadas") {
                         ForEach(profile.allergies, id: \.self) { allergy in
                             Text(allergy)
                         }
-                        .onDelete { profile.allergies.remove(atOffsets: $0) }
+                        .onDelete {
+                            profile.allergies.remove(atOffsets: $0)
+                            try? modelContext.save()
+                        }
                     }
                     
                 case .preferences:
@@ -196,26 +215,42 @@ struct ProfileEditSheet: View {
                         HStack {
                             TextField("Ex: Vegetariano, Alta proteína", text: $newTag)
                             Button("Adicionar") {
-                                guard !newTag.isEmpty else { return }
-                                profile.preferences.append(newTag)
-                                newTag = ""
+                                addTag(to: &profile.preferences)
                             }
+                            .disabled(newTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
                     Section("Registadas") {
                         ForEach(profile.preferences, id: \.self) { pref in
                             Text(pref)
                         }
-                        .onDelete { profile.preferences.remove(atOffsets: $0) }
+                        .onDelete {
+                            profile.preferences.remove(atOffsets: $0)
+                            try? modelContext.save()
+                        }
                     }
                 }
             }
             .navigationTitle("Editar Perfil")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Concluir") { dismiss() }
+                    Button("Concluir") {
+                        try? modelContext.save()
+                        dismiss()
+                    }
                 }
             }
         }
+    }
+    
+    private func addTag(to list: inout [String]) {
+        let cleaned = newTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let alreadyExists = list.contains { $0.caseInsensitiveCompare(cleaned) == .orderedSame }
+        if !alreadyExists {
+            list.append(cleaned)
+            try? modelContext.save()
+        }
+        newTag = ""
     }
 }
