@@ -88,8 +88,10 @@ final class FoodSearchRepository {
     private func fetchOFF(query: String) async -> (items: [FoodItemDetail], error: String?) {
         do {
             let items = try await offService.searchProducts(query: query, pageSize: 10)
+            print("OFF \(query): \(items.count) itens")
             return (items, nil)
         } catch {
+            print("OFF ERRO \(query):", error)
             return ([], "Open Food Facts indisponível")
         }
     }
@@ -97,8 +99,10 @@ final class FoodSearchRepository {
     private func fetchMealDB(query: String) async -> (items: [FoodItemDetail], error: String?) {
         do {
             let items = try await mealDBService.searchRecipes(query: query)
+            print("MealDB \(query): \(items.count) itens")
             return (items, nil)
         } catch {
+            print("MealDB ERRO \(query):", error)
             return ([], "TheMealDB indisponível")
         }
     }
