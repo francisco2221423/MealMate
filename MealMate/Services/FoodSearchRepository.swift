@@ -11,6 +11,7 @@ struct SearchOutcome {
 final class FoodSearchRepository {
     private let offService: OpenFoodFactsService
     private let mealDBService: TheMealDBService
+    private let recipeEstimator = RecipeNutritionEstimator()
     private let maxCachedItems: Int
 
     init(
@@ -98,9 +99,18 @@ final class FoodSearchRepository {
 
     private func fetchMealDB(query: String) async -> (items: [FoodItemDetail], error: String?) {
         do {
-            let items = try await mealDBService.searchRecipes(query: query)
-            print("MealDB \(query): \(items.count) itens")
-            return (items, nil)
+            let rawItems = try await mealDBService.searchRecipes(query: query)
+            var enriched: [FoodItemDetail] = []
+            enriched.reserveCapacity(rawItems.count)
+
+            for (index, item) in rawItems.enumerated() {
+                if index < 3 {
+                    enriched.append(await recipeEstimator.enrich(recipe: item))
+                } else {
+                    enriched.append(item)
+                }
+            }
+            return (enriched, nil)
         } catch {
             print("MealDB ERRO \(query):", error)
             return ([], "TheMealDB indisponível")
