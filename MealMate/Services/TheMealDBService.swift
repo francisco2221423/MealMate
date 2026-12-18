@@ -79,20 +79,29 @@ private struct MealDBRecipeDTO: Decodable {
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
+        let cleanThumb = strMealThumb?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sourceText: String
+        if subtitleParts.isEmpty {
+            sourceText = "TheMealDB (Receita sem kcal verificadas)"
+        } else {
+            sourceText = "TheMealDB • \(subtitleParts.joined(separator: " • ")) (sem kcal)"
+        }
+
+        let cleanInstructions = strInstructions?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
         // O TheMealDB não fornece valores calóricos verificados por defeito
         return FoodItemDetail(
-            id: "themealdb-\(idMeal)",
             name: strMeal.trimmingCharacters(in: .whitespacesAndNewlines),
-            brand: subtitleParts.isEmpty ? nil : subtitleParts.joined(separator: " • "),
-            imageURL: strMealThumb.flatMap(URL.init),
+            imageURL: cleanThumb?.isEmpty == false ? cleanThumb : nil,
             caloriesPer100gOrServing: nil,
             protein: nil,
             fat: nil,
             carbs: nil,
             ingredients: ingredients,
-            instructions: strInstructions?.trimmingCharacters(in: .whitespacesAndNewlines),
+            instructions: cleanInstructions?.isEmpty == false ? cleanInstructions : nil,
             isEstimated: true,
-            sourceLabel: "TheMealDB (Receita sem kcal verificadas)"
+            sourceLabel: sourceText
         )
     }
 }

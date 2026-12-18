@@ -34,9 +34,7 @@ struct AIAssistantService {
         } else {
             suggestions = [
                 FoodItemDetail(
-                    id: "fallback-bowl-frango",
                     name: "Tigela de Frango, Arroz e Legumes",
-                    brand: "Sugestão local",
                     imageURL: nil,
                     caloriesPer100gOrServing: min(targetKcal, 165),
                     protein: 18,

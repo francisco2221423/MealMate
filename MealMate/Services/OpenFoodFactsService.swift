@@ -79,7 +79,6 @@ private struct OFFProductDTO: Decodable {
             return nil
         }
 
-        let identifier = code ?? UUID().uuidString
         let kcal = nutriments?["energy-kcal_100g"]?.value
         let protein = nutriments?["proteins_100g"]?.value
         let carbs = nutriments?["carbohydrates_100g"]?.value
@@ -88,11 +87,28 @@ private struct OFFProductDTO: Decodable {
         // Se não existirem calorias por 100g, assinalamos informação incompleta
         let isIncomplete = (kcal == nil)
 
+        let cleanBrand = brands?
+            .split(separator: ",")
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let cleanImageURL = image_url?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let sourceText: String
+        if let cleanBrand, !cleanBrand.isEmpty {
+            sourceText = isIncomplete
+                ? "Open Food Facts • \(cleanBrand) (Nutrição incompleta)"
+                : "Open Food Facts • \(cleanBrand)"
+        } else {
+            sourceText = isIncomplete
+                ? "Open Food Facts (Nutrição incompleta)"
+                : "Open Food Facts"
+        }
+
         return FoodItemDetail(
-            id: "off-\(identifier)",
             name: name,
-            brand: brands?.trimmingCharacters(in: .whitespacesAndNewlines),
-            imageURL: image_url.flatMap(URL.init),
+            imageURL: cleanImageURL?.isEmpty == false ? cleanImageURL : nil,
             caloriesPer100gOrServing: kcal,
             protein: protein,
             fat: fat,
@@ -100,9 +116,7 @@ private struct OFFProductDTO: Decodable {
             ingredients: [],
             instructions: nil,
             isEstimated: isIncomplete,
-            sourceLabel: isIncomplete
-                ? "Open Food Facts (Nutrição incompleta)"
-                : "Open Food Facts"
+            sourceLabel: sourceText
         )
     }
 }

@@ -27,14 +27,18 @@ struct FoodDetailView: View {
                         .fill(Color(.secondarySystemBackground))
                         .frame(height: 180)
                     
-                    if let url = item.imageURL {
+                    if let rawURL = item.imageURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !rawURL.isEmpty,
+                       let url = URL(string: rawURL) {
                         AsyncImage(url: url) { phase in
                             switch phase {
                             case .success(let image):
                                 image
                                     .resizable()
                                     .scaledToFill()
+                                    .frame(maxWidth: .infinity)
                                     .frame(height: 180)
+                                    .clipped()
                                     .clipShape(RoundedRectangle(cornerRadius: 16))
                             case .failure:
                                 placeholderIcon

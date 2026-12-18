@@ -53,10 +53,8 @@ final class CachedFoodItem {
 
     func toDetail() -> FoodItemDetail {
         FoodItemDetail(
-            id: externalID,
             name: name,
-            brand: brandOrCategory,
-            imageURL: imageURLString.flatMap(URL.init),
+            imageURL: imageURLString,
             caloriesPer100gOrServing: caloriesPer100gOrServing,
             protein: protein,
             fat: fat,
@@ -69,11 +67,12 @@ final class CachedFoodItem {
     }
 
     static func fromDetail(_ detail: FoodItemDetail, now: Date = .now) -> CachedFoodItem {
-        CachedFoodItem(
-            externalID: detail.id,
+        let normalizedKey = "\(detail.sourceLabel)|\(detail.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+        return CachedFoodItem(
+            externalID: normalizedKey,
             name: detail.name,
-            brandOrCategory: detail.brand,
-            imageURLString: detail.imageURL?.absoluteString,
+            brandOrCategory: nil,
+            imageURLString: detail.imageURL,
             caloriesPer100gOrServing: detail.caloriesPer100gOrServing,
             protein: detail.protein,
             fat: detail.fat,
