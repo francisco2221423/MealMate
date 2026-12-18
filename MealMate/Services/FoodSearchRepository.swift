@@ -103,16 +103,22 @@ final class FoodSearchRepository {
         }
     }
 
+    private func cacheKey(for item: FoodItemDetail) -> String {
+        let source = item.sourceLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let name = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "\(source)|\(name)"
+    }
+
     private func storeInCache(_ items: [FoodItemDetail], in context: ModelContext) {
         let existingDescriptor = FetchDescriptor<CachedFoodItem>()
         let existing = (try? context.fetch(existingDescriptor)) ?? []
-        var byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.externalID, $0) })
+        var byKey = Dictionary(uniqueKeysWithValues: existing.map { ($0.externalID, $0) })
 
         for item in items {
-            if let current = byID[item.id] {
+            let key = cacheKey(for: item)
+            if let current = byKey[key] {
                 current.name = item.name
-                current.brandOrCategory = item.brand
-                current.imageURLString = item.imageURL?.absoluteString
+                current.imageURLString = item.imageURL
                 current.caloriesPer100gOrServing = item.caloriesPer100gOrServing
                 current.protein = item.protein
                 current.fat = item.fat
@@ -124,8 +130,9 @@ final class FoodSearchRepository {
                 current.lastAccessedAt = .now
             } else {
                 let record = CachedFoodItem.fromDetail(item)
+                record.externalID = key
                 context.insert(record)
-                byID[item.id] = record
+                byKey[key] = record
             }
         }
     }
@@ -144,7 +151,7 @@ final class FoodSearchRepository {
     private func mergeUnique(local: [FoodItemDetail], remote: [FoodItemDetail]) -> [FoodItemDetail] {
         var seen = Set<String>()
         var output: [FoodItemDetail] = []
-        for item in local + remote where seen.insert(item.id).inserted {
+        for item in local + remote where seen.insert(cacheKey(for: item)).inserted {
             output.append(item)
         }
         return output
