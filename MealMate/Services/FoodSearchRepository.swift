@@ -11,16 +11,18 @@ struct SearchOutcome {
 final class FoodSearchRepository {
     private let offService: OpenFoodFactsService
     private let mealDBService: TheMealDBService
-    private let recipeEstimator = RecipeNutritionEstimator()
+    private let recipeEstimator: RecipeNutritionEstimator
     private let maxCachedItems: Int
 
     init(
         offService: OpenFoodFactsService = OpenFoodFactsService(),
         mealDBService: TheMealDBService = TheMealDBService(),
+        recipeEstimator: RecipeNutritionEstimator = RecipeNutritionEstimator(),
         maxCachedItems: Int = 150
     ) {
         self.offService = offService
         self.mealDBService = mealDBService
+        self.recipeEstimator = recipeEstimator
         self.maxCachedItems = maxCachedItems
     }
 
@@ -42,7 +44,7 @@ final class FoodSearchRepository {
         }
 
         async let offTask = fetchOFF(query: trimmed)
-        async let mealTask = fetchMealDB(query: trimmed)
+        async let mealTask = fetchMealDB(query: trimmed, in: context)
         let (offResult, mealResult) = await (offTask, mealTask)
 
         let remoteItems = offResult.items + mealResult.items
@@ -89,62 +91,112 @@ final class FoodSearchRepository {
     private func fetchOFF(query: String) async -> (items: [FoodItemDetail], error: String?) {
         do {
             let items = try await offService.searchProducts(query: query, pageSize: 10)
-            print("OFF \(query): \(items.count) itens")
             return (items, nil)
         } catch {
-            print("OFF ERRO \(query):", error)
             return ([], "Open Food Facts indisponível")
         }
     }
 
-    private func fetchMealDB(query: String) async -> (items: [FoodItemDetail], error: String?) {
+    private func fetchMealDB(
+        query: String,
+        in context: ModelContext
+    ) async -> (items: [FoodItemDetail], error: String?) {
         do {
             let rawItems = try await mealDBService.searchRecipes(query: query)
-            var enriched: [FoodItemDetail] = []
-            enriched.reserveCapacity(rawItems.count)
-
-            for (index, item) in rawItems.enumerated() {
-                if index < 3 {
-                    enriched.append(await recipeEstimator.enrich(recipe: item))
-                } else {
-                    enriched.append(item)
-                }
-            }
+            let enriched = await enrichMissingRecipes(rawItems, in: context, maxNewCalculations: 3)
             return (enriched, nil)
         } catch {
-            print("MealDB ERRO \(query):", error)
             return ([], "TheMealDB indisponível")
         }
     }
 
+    private func enrichMissingRecipes(
+        _ recipes: [FoodItemDetail],
+        in context: ModelContext,
+        maxNewCalculations: Int
+    ) async -> [FoodItemDetail] {
+        let existingDescriptor = FetchDescriptor<CachedFoodItem>()
+        let existing = (try? context.fetch(existingDescriptor)) ?? []
+        let cachedByKey = Dictionary(
+            existing.map { ($0.externalID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var output: [FoodItemDetail] = []
+        output.reserveCapacity(recipes.count)
+        var newCalculations = 0
+
+        for recipe in recipes {
+            let key = cacheKey(for: recipe)
+
+            if let cached = cachedByKey[key],
+               cached.nutritionCalculatedAt != nil || cached.caloriesPer100gOrServing != nil {
+                output.append(cached.toDetail())
+                continue
+            }
+
+            if recipe.caloriesPer100gOrServing != nil {
+                output.append(recipe)
+                continue
+            }
+
+            if newCalculations < maxNewCalculations && !recipe.ingredients.isEmpty {
+                newCalculations += 1
+                let enriched = await recipeEstimator.enrich(recipe: recipe)
+                output.append(enriched)
+            } else {
+                output.append(recipe)
+            }
+        }
+
+        return output
+    }
+
     private func cacheKey(for item: FoodItemDetail) -> String {
-        let source = item.sourceLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let name = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let source = item.sourceLabel.lowercased()
+        if source.contains("themealdb") {
+            return "themealdb|\(name)"
+        }
         return "\(source)|\(name)"
     }
 
     private func storeInCache(_ items: [FoodItemDetail], in context: ModelContext) {
         let existingDescriptor = FetchDescriptor<CachedFoodItem>()
         let existing = (try? context.fetch(existingDescriptor)) ?? []
-        var byKey = Dictionary(uniqueKeysWithValues: existing.map { ($0.externalID, $0) })
+        var byKey = Dictionary(
+            existing.map { ($0.externalID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
 
         for item in items {
             let key = cacheKey(for: item)
+            let hasCalories = item.caloriesPer100gOrServing != nil
+
             if let current = byKey[key] {
                 current.name = item.name
                 current.imageURLString = item.imageURL
-                current.caloriesPer100gOrServing = item.caloriesPer100gOrServing
-                current.protein = item.protein
-                current.fat = item.fat
-                current.carbs = item.carbs
                 current.ingredients = item.ingredients
                 current.instructions = item.instructions
-                current.sourceLabel = item.sourceLabel
-                current.isEstimated = item.isEstimated
                 current.lastAccessedAt = .now
+
+                // Não sobrescreve calorias já calculadas com um item vazio
+                if hasCalories {
+                    current.caloriesPer100gOrServing = item.caloriesPer100gOrServing
+                    current.protein = item.protein
+                    current.fat = item.fat
+                    current.carbs = item.carbs
+                    current.sourceLabel = item.sourceLabel
+                    current.isEstimated = item.isEstimated
+                    current.nutritionCalculatedAt = current.nutritionCalculatedAt ?? .now
+                } else if current.caloriesPer100gOrServing == nil {
+                    current.sourceLabel = item.sourceLabel
+                    current.isEstimated = item.isEstimated
+                }
             } else {
                 let record = CachedFoodItem.fromDetail(item)
                 record.externalID = key
+                record.nutritionCalculatedAt = hasCalories ? .now : nil
                 context.insert(record)
                 byKey[key] = record
             }
@@ -157,8 +209,22 @@ final class FoodSearchRepository {
         )
         let items = (try? context.fetch(descriptor)) ?? []
         guard items.count > maxCachedItems else { return }
-        for stale in items.dropFirst(maxCachedItems) {
+
+        // Apaga primeiro os itens sem calorias; só depois corta os calculados mais antigos
+        let uncalculated = items.filter { $0.caloriesPer100gOrServing == nil }
+        let calculated = items.filter { $0.caloriesPer100gOrServing != nil }
+
+        let overflow = items.count - maxCachedItems
+        let toDeleteFromUncalculated = uncalculated.suffix(overflow)
+        for stale in toDeleteFromUncalculated {
             context.delete(stale)
+        }
+
+        let remainingOverflow = max(0, overflow - toDeleteFromUncalculated.count)
+        if remainingOverflow > 0 {
+            for stale in calculated.suffix(remainingOverflow) {
+                context.delete(stale)
+            }
         }
     }
 

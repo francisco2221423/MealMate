@@ -16,6 +16,7 @@ final class CachedFoodItem {
     var sourceLabel: String
     var isEstimated: Bool
     var lastAccessedAt: Date
+    var nutritionCalculatedAt: Date?
 
     init(
         externalID: String,
@@ -30,7 +31,8 @@ final class CachedFoodItem {
         instructions: String? = nil,
         sourceLabel: String,
         isEstimated: Bool = false,
-        lastAccessedAt: Date = .now
+        lastAccessedAt: Date = .now,
+        nutritionCalculatedAt: Date? = nil
     ) {
         self.externalID = externalID
         self.name = name
@@ -45,6 +47,7 @@ final class CachedFoodItem {
         self.sourceLabel = sourceLabel
         self.isEstimated = isEstimated
         self.lastAccessedAt = lastAccessedAt
+        self.nutritionCalculatedAt = nutritionCalculatedAt
     }
 
     var hasIncompleteNutrition: Bool {
@@ -67,7 +70,12 @@ final class CachedFoodItem {
     }
 
     static func fromDetail(_ detail: FoodItemDetail, now: Date = .now) -> CachedFoodItem {
-        let normalizedKey = "\(detail.sourceLabel)|\(detail.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+        let name = detail.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let source = detail.sourceLabel.lowercased()
+        let normalizedKey = source.contains("themealdb")
+            ? "themealdb|\(name)"
+            : "\(source)|\(name)"
+
         return CachedFoodItem(
             externalID: normalizedKey,
             name: detail.name,
@@ -81,7 +89,8 @@ final class CachedFoodItem {
             instructions: detail.instructions,
             sourceLabel: detail.sourceLabel,
             isEstimated: detail.isEstimated,
-            lastAccessedAt: now
+            lastAccessedAt: now,
+            nutritionCalculatedAt: detail.caloriesPer100gOrServing != nil ? now : nil
         )
     }
 }
